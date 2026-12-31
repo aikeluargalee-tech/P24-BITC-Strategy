@@ -34,6 +34,29 @@ dialog{color:var(--white);background:#101923;padding:0;width:min(510px,94vw);max
 .spark{margin-top:17px;color:var(--muted);font-size:12px}.spark svg{display:block;height:39px;width:100%;margin-top:7px}.spark strong{font-weight:500;color:#cbd8e6}
 @media(max-width:1120px){.spark svg{height:32px}.spark{margin-top:14px}.signal p{font-size:13px}.signal{gap:15px}.quote{flex-wrap:nowrap}.chartHead .quote{flex-wrap:wrap}}
 @media(max-width:795px){.spark{display:none}}
+.intro{display:grid;grid-template-columns:1fr auto;gap:6px 20px}
+.prices{grid-column:2;grid-row:1/3;display:grid;grid-template-columns:1fr 1fr;gap:clamp(20px,4vw,64px)}
+.prices>div{border-left:1px solid var(--line);padding-left:clamp(16px,2vw,32px)}
+.prices .figure{white-space:nowrap;font-size:clamp(24px,2.3vw,34px)}
+.prices .eyebrow{letter-spacing:.065em}
+.prices .delta{font-size:12px}
+#spotLabel{color:var(--mint)}
+.prices .note{color:var(--muted);font-weight:400}
+@media(max-width:930px){
+ .intro{grid-template-columns:1fr;gap:9px}
+ .prices{grid-column:1;grid-row:auto;gap:10px;margin-top:5px}
+ .prices>div:first-child{border:0;padding:0}
+ .prices .figure{font-size:clamp(20px,5.5vw,28px)}
+ .prices .figure small{font-size:11px}
+ .prices .eyebrow{font-size:10px}
+ .prices>div{padding-left:12px}
+ .prices .delta{font-size:11px}
+}
+@media(max-width:365px){
+ .prices .figure{font-size:18px}
+ .prices .figure small{font-size:10px}
+ .prices>div{padding-left:7px}
+}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -58,6 +81,18 @@ dialog{color:var(--white);background:#101923;padding:0;width:min(510px,94vw);max
       <h1>BTC/USDT</h1><span class="pill">1D</span><span class="venue">Binance Spot</span>
     </div>
     <div id="clock" class="flex clock" data-i="clock"><span id="closedAt">Daily close at 08:00 MYT</span><span class="bullet" hidden>·</span><span id="remaining" class="remaining"></span></div>
+    <div class="prices" id="prices" hidden>
+      <div>
+        <div class="eyebrow" id="spotLabel">Current BTC price</div>
+        <h2 class="figure"><span id="spotPrice">—</span> <small id="spotUnit">USDT</small></h2>
+        <div class="delta"><span id="spotChange"></span> <span class="note" id="spotNote"></span></div>
+      </div>
+      <div>
+        <div class="eyebrow">Last daily close</div>
+        <h2 class="figure"><span id="close">—</span> <small>USDT</small></h2>
+        <div class="delta"><span id="daily"></span> <span class="note">vs prior close</span></div>
+      </div>
+    </div>
   </div>
   <div id="warning" class="warning" role="alert" hidden><strong id="warnTitle"></strong><p id="issue"></p></div>
   <div id="loading" class="panel loading"><span class="rotating" id="loaderIcon" data-i="refresh"></span><h2 id="loaderTitle">Verifying daily candles</h2><p class="dim" id="loaderText">Checking exchange time and the last completed BTC/USDT session.</p></div>
@@ -65,8 +100,8 @@ dialog{color:var(--white);background:#101923;padding:0;width:min(510px,94vw);max
     <section class="panel plot">
       <div class="between chartHead">
         <div>
-          <div class="eyebrow" id="closeLabel">Last daily close</div>
-          <div class="quote"><h2 class="figure"><span id="close">—</span> <small>USDT</small></h2><span class="delta" id="daily"></span></div>
+          <h2>Daily chart</h2>
+          <div class="sub" id="closeLabel"></div>
         </div>
         <div class="flex">
           <div class="toggle" id="ranges" role="group" aria-label="Chart range">
@@ -262,6 +297,7 @@ function spreadHistory(){
 }
 function render(){
  const have=!!data?.bars?.length, stopped=!!suspend;
+ $('prices').hidden=!have;
  $('board').hidden=!have; $('loading').hidden=have; $('warning').hidden=!stopped;$('copies').disabled=!have;
  $('status').dataset.state=stopped?'paused':snapshot?'offline':'ok';
  if(stopped){
@@ -276,8 +312,14 @@ function render(){
  const x=most(), prev=data.bars[data.bars.length-2], ch=(x.c/prev.c-1)*100;
  if(!stopped)set('stamp',snapshot?'Snapshot · '+when(data.stamp):'Updated '+hms(data.stamp)+' MYT');
  $('closedAt').innerHTML=(stopped?'Last record ':snapshot?'Snapshot close ':'Confirmed ')+'<strong>'+md(x.at)+' · 08:00 MYT</strong>';
- set('closeLabel',(stopped?'Historical close':'Daily close')+'  ·  '+short(x.at-today)+' UTC');
- set('close',num(x.c));set('daily',percent(ch)+' · 1D');$('daily').className='delta '+(ch>0?'pos':ch<0?'neg':'dim');
+ set('closeLabel','Closed candles through '+short(x.at-today)+' UTC');
+ set('close',num(x.c));set('daily',percent(ch));$('daily').className=ch>0?'pos':ch<0?'neg':'dim';
+ const live=!stopped&&!snapshot, change=(data.quote/x.c-1)*100;
+ set('spotLabel',live?'Current BTC price':'BTC spot price');
+ set('spotPrice',live?num(data.quote):'—');$('spotUnit').hidden=!live;
+ set('spotChange',live?percent(change):'');
+ $('spotChange').className=change>0?'pos':change<0?'neg':'dim';
+ set('spotNote',live?'since last close':stopped?'Feed paused':'Offline snapshot');
  set('fast',num(x.fast));set('slow',num(x.slow));$('spread').className=x.relation>0?'pos':x.relation<0?'neg':'dim';
  $('spread').innerHTML=signed(x.spread)+' <small>('+percent(x.spread/x.slow*100)+')</small>';
  log();plan();spreadHistory();const last=events[0];
