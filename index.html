@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#090e15">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src https://data-api.binance.vision https://api.binance.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>P24 BITC Strategy · Binance Spot</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1c28'/%3E%3Cpath d='M4 24Q14 26 17 14T28 7' stroke='%234fe0c6' fill='none' stroke-width='3'/%3E%3Cpath d='M4 11Q12 6 17 16T28 22' stroke='%23f5ba53' fill='none' stroke-width='3'/%3E%3C/svg%3E">
 <style>
@@ -230,8 +231,9 @@ const shortFmt=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',time
 const md=d=>dateFmt.format(d), short=d=>shortFmt.format(d);
 const hms=t=>new Date(t+28800000).toISOString().slice(11,19);
 const when=t=>md(t+28800000)+' '+hms(t)+' MYT';
+const whenBoth=t=>md(t)+' '+new Date(t).toISOString().slice(11,19)+' UTC / '+when(t);
 const pill=action=>action?'<span class="event '+(action==='BUY'?'pos':'neg')+'">'+ico(action==='BUY'?'up':'down')+(action==='BUY'?'Buy':'Sell')+' BTC</span>':'';
-let data=null, tip=-1, days=90, style='candle', events=[], active=[], pending=false, suspend='', clockOffset=0, tickHandle, noteTimer;
+let data=null, tip=-1, days=90, style='candle', events=[], active=[], pending=false, suspend='', clockOffset=0, throttledUntil=0, tickHandle, noteTimer;
 let weight=40;
 try{const v=Number(localStorage.getItem('p24-bitc-tactical-v1'));if(Number.isInteger(v)&&v>=20&&v<=40)weight=v}catch(e){}
 function flash(text){set('toast',text);$('toast').hidden=false;clearTimeout(noteTimer);noteTimer=setTimeout(()=>$('toast').hidden=true,2500)}
@@ -265,16 +267,16 @@ function download(){
 function copySummary(){
  checkAge();const x=most(),prev=data.bars[data.bars.length-2],last=events[0];
  const lines=['P24 BITC STRATEGY  |  BTC/USDT spot  |  EMA 10 / 20',
-   (suspend?'PAUSED · historical only · '+suspend:snapshot?'OFFLINE SNAPSHOT':'EXCHANGE CHECKED')+' · '+when(data.stamp),
+   (suspend?'PAUSED · historical only · '+suspend:snapshot?'OFFLINE SNAPSHOT':'EXCHANGE CHECKED')+' · '+whenBoth(data.stamp),
    'Source · Binance Spot · '+data.host+' · 1d UTC',
-   'Completed candle · '+x.day+' UTC · Confirmed '+md(x.at)+' 08:00 MYT',
+   'Completed candle · '+x.day+' UTC · Confirmed '+md(x.at)+' 00:00 UTC / 08:00 MYT',
    'Close '+num(x.c)+' USDT · Daily change '+percent((x.c/prev.c-1)*100),
    'EMA10 '+x.fast.toFixed(6)+' · EMA20 '+x.slow.toFixed(6)+' · Spread '+signed(x.spread)+' USDT',
    'Model · '+signalLabel(x)+(suspend?'':' · New crossover '+(x.event||'NONE')),
-   'Last crossover · '+(last?last.event+' BTC · '+md(last.at)+' 08:00 MYT':'None in the past 730 days')];
+   'Last crossover · '+(last?last.event+' BTC · '+md(last.at)+' 00:00 UTC / 08:00 MYT':'None in the past 730 days')];
  if(!suspend&&x.side){
    lines.push('Plan · '+(100-weight)+'% core BTC · '+weight+'% tactical '+target(x),
-   'Next switch requires a close '+triggerText(x)+' · '+md(data.next)+' 08:00 MYT',
+   'Next switch requires a close '+triggerText(x)+' · '+md(data.next)+' 00:00 UTC / 08:00 MYT',
    'Unconfirmed spot at sample · '+num(data.quote)+' USDT');
  }
  lines.push('Read only. Limit orders only. Model signals are not executed orders.');
@@ -371,6 +373,11 @@ function checkAge(){
 }
 function schedule(){
  clearTimeout(tickHandle);if(snapshot)return;
+ const throttleWait=throttledUntil-Date.now();
+ if(throttleWait>0){
+   tickHandle=setTimeout(()=>{if(document.hidden)schedule();else refresh()},Math.max(1000,throttleWait));
+   return;
+ }
  const delay=data?.next-(Date.now()+clockOffset);
  const untilClose=delay>0?delay+6500:60000;
  tickHandle=setTimeout(()=>{if(document.hidden)schedule();else refresh()},Math.max(1000,Math.min(suspend?30000:60000,untilClose)))
@@ -493,7 +500,13 @@ function buildModel(raw,stamp,host){
 }
 async function fetchJson(url,signal){
  const r=await fetch(url,{cache:'no-store',signal});
- if(r.status===429||r.status===418)throw new Error('Binance rate limit. Waiting before retrying.');
+ if(r.status===429||r.status===418){
+   const ra=r.headers.get('Retry-After')||'';
+   const waitSec=Math.max(60,/^\d+$/.test(ra.trim())?parseInt(ra.trim(),10):180);
+   const err=new Error('Binance rate limit. Waiting '+waitSec+'s before retrying.');
+   err.throttled=true;err.waitSec=waitSec;
+   throw err;
+ }
  if(!r.ok)throw new Error('HTTP '+r.status);
  return r.json();
 }
@@ -510,9 +523,11 @@ async function fetchLiveMarket(signal){
    if(!Number.isInteger(stamp)||Math.abs(stamp-now)>90000)throw new Error('Clock disagreement. Check your device clock.');
    if(Math.floor(now/today)!==Math.floor(stamp/today)||stamp%today<5000)throw new Error('Waiting for the new UTC daily candle.');
    const obj=buildModel(raw,stamp,host);
-   if(Date.now()>=obj.expires)throw new Error('A new daily candle is due.');
+   const elapsed=Math.max(0,Date.now()-now);
+   if(stamp+elapsed>=obj.expires)throw new Error('A new daily candle is due.');
    return obj;
   }catch(e){
+   if(e&&e.throttled)throw e;
    if(e.name==='AbortError')throw new Error('Request timed out.');
    problems.push(host+' · '+(e.message||'Request failed'));
   }
@@ -522,14 +537,20 @@ async function fetchLiveMarket(signal){
 
 async function refresh(){
  if(pending||snapshot)return;
+ if(Date.now()<throttledUntil){
+   suspend='Binance rate limit. Waiting '+Math.ceil((throttledUntil-Date.now())/1000)+'s before retrying.';
+   render();schedule();return;
+ }
  pending=true;$('refresh').disabled=true;$('refresh').classList.add('rotating');
  const aes=new AbortController(),timeout=setTimeout(()=>aes.abort(),22000);
  try{
    const m=await fetchLiveMarket(aes.signal);
+   throttledUntil=0;
    clockOffset=m.stamp-Date.now();suspend=m.error||'';
    if(m.bars?.length)data=m;
    if(!suspend&&Date.now()+clockOffset>=m.expires)suspend='Exchange sample has expired.';
  }catch(e){
+   if(e&&e.throttled)throttledUntil=Date.now()+(e.waitSec||180)*1000;
    suspend=e.message||'Cannot reach Binance public market data.';
  }
  finally{clearTimeout(timeout);pending=false;$('refresh').disabled=false;$('refresh').classList.remove('rotating');render();schedule()}

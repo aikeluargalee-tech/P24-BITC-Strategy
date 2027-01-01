@@ -46,6 +46,10 @@ def iso_day(stamp):
     return datetime.fromtimestamp(stamp / 1000, timezone.utc).date().isoformat()
 
 
+def utc(stamp):
+    return datetime.fromtimestamp(stamp / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
 def myt(stamp):
     return datetime.fromtimestamp(stamp / 1000, MYT).strftime("%Y-%m-%d %H:%M:%S MYT")
 
@@ -184,7 +188,8 @@ def live():
             if now // DAY != stamp // DAY or stamp % DAY < 5000:
                 raise BadData("Waiting for the new UTC daily candle.")
             obj = model(raw, stamp, host)
-            if ms() >= obj["expires"]:
+            elapsed = max(0, ms() - now)
+            if stamp + elapsed >= obj["expires"]:
                 raise BadData("A new daily candle is due.")
             return obj, raw
         except Throttled:
@@ -266,7 +271,7 @@ PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#090e15">
-<title>BTC Rotation · Binance Spot</title>
+<title>P24 BITC Strategy · Binance Spot</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1c28'/%3E%3Cpath d='M4 24Q14 26 17 14T28 7' stroke='%234fe0c6' fill='none' stroke-width='3'/%3E%3Cpath d='M4 11Q12 6 17 16T28 22' stroke='%23f5ba53' fill='none' stroke-width='3'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:dark;--bg:#090e15;--panel:#101821;--inset:#0c131c;--line:#24303d;--muted:#9cabbe;--white:#eef3f8;--faint:#8191a6;--mint:#45dbb9;--green:#44dbab;--red:#ff8385;--fast:#65bbff;--slow:#f2b960;--gold:#f9a63d;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;--radius:15px}
@@ -296,6 +301,29 @@ dialog{color:var(--white);background:#101923;padding:0;width:min(510px,94vw);max
 .spark{margin-top:17px;color:var(--muted);font-size:12px}.spark svg{display:block;height:39px;width:100%;margin-top:7px}.spark strong{font-weight:500;color:#cbd8e6}
 @media(max-width:1120px){.spark svg{height:32px}.spark{margin-top:14px}.signal p{font-size:13px}.signal{gap:15px}.quote{flex-wrap:nowrap}.chartHead .quote{flex-wrap:wrap}}
 @media(max-width:795px){.spark{display:none}}
+.intro{display:grid;grid-template-columns:1fr auto;gap:6px 20px}
+.prices{grid-column:2;grid-row:1/3;display:grid;grid-template-columns:1fr 1fr;gap:clamp(20px,4vw,64px)}
+.prices>div{border-left:1px solid var(--line);padding-left:clamp(16px,2vw,32px)}
+.prices .figure{white-space:nowrap;font-size:clamp(24px,2.3vw,34px)}
+.prices .eyebrow{letter-spacing:.065em}
+.prices .delta{font-size:12px}
+#spotLabel{color:var(--mint)}
+.prices .note{color:var(--muted);font-weight:400}
+@media(max-width:930px){
+ .intro{grid-template-columns:1fr;gap:9px}
+ .prices{grid-column:1;grid-row:auto;gap:10px;margin-top:5px}
+ .prices>div:first-child{border:0;padding:0}
+ .prices .figure{font-size:clamp(20px,5.5vw,28px)}
+ .prices .figure small{font-size:11px}
+ .prices .eyebrow{font-size:10px}
+ .prices>div{padding-left:12px}
+ .prices .delta{font-size:11px}
+}
+@media(max-width:365px){
+ .prices .figure{font-size:18px}
+ .prices .figure small{font-size:10px}
+ .prices>div{padding-left:7px}
+}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -304,7 +332,7 @@ dialog{color:var(--white);background:#101923;padding:0;width:min(510px,94vw);max
 <div class="wrap between top">
   <div class="brand">
    <svg viewBox="0 0 36 36" aria-hidden="true"><rect x=".7" y=".7" width="34.6" height="34.6" rx="10" fill="#122736" stroke="#294355"/><g fill="none" stroke-width="3.1" stroke-linecap="round"><path d="M7 12 Q14 9 18 18 T29 24" stroke="#ffbe5e"/><path d="M7 26 Q14 26 18 17 T29 9" stroke="#48e2be"/></g></svg>
-   BTC Rotation <span>EMA 10 / 20</span>
+   P24 BITC Strategy <span>EMA 10 / 20</span>
   </div>
   <div class="quick">
     <div class="status" id="status" data-state="waiting" role="status"><i class="light"></i><span id="stamp">Checking Binance…</span></div>
@@ -320,6 +348,18 @@ dialog{color:var(--white);background:#101923;padding:0;width:min(510px,94vw);max
       <h1>BTC/USDT</h1><span class="pill">1D</span><span class="venue">Binance Spot</span>
     </div>
     <div id="clock" class="flex clock" data-i="clock"><span id="closedAt">Daily close at 08:00 MYT</span><span class="bullet" hidden>·</span><span id="remaining" class="remaining"></span></div>
+    <div class="prices" id="prices" hidden>
+      <div>
+        <div class="eyebrow" id="spotLabel">Current BTC price</div>
+        <h2 class="figure"><span id="spotPrice">—</span> <small id="spotUnit">USDT</small></h2>
+        <div class="delta"><span id="spotChange"></span> <span class="note" id="spotNote"></span></div>
+      </div>
+      <div>
+        <div class="eyebrow">Last daily close</div>
+        <h2 class="figure"><span id="close">—</span> <small>USDT</small></h2>
+        <div class="delta"><span id="daily"></span> <span class="note">vs prior close</span></div>
+      </div>
+    </div>
   </div>
   <div id="warning" class="warning" role="alert" hidden><strong id="warnTitle"></strong><p id="issue"></p></div>
   <div id="loading" class="panel loading"><span class="rotating" id="loaderIcon" data-i="refresh"></span><h2 id="loaderTitle">Verifying daily candles</h2><p class="dim" id="loaderText">Checking exchange time and the last completed BTC/USDT session.</p></div>
@@ -327,8 +367,8 @@ dialog{color:var(--white);background:#101923;padding:0;width:min(510px,94vw);max
     <section class="panel plot">
       <div class="between chartHead">
         <div>
-          <div class="eyebrow" id="closeLabel">Last daily close</div>
-          <div class="quote"><h2 class="figure"><span id="close">—</span> <small>USDT</small></h2><span class="delta" id="daily"></span></div>
+          <h2>Daily chart</h2>
+          <div class="sub" id="closeLabel"></div>
         </div>
         <div class="flex">
           <div class="toggle" id="ranges" role="group" aria-label="Chart range">
@@ -457,10 +497,11 @@ const shortFmt=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',time
 const md=d=>dateFmt.format(d), short=d=>shortFmt.format(d);
 const hms=t=>new Date(t+28800000).toISOString().slice(11,19);
 const when=t=>md(t+28800000)+' '+hms(t)+' MYT';
+const whenBoth=t=>md(t)+' '+new Date(t).toISOString().slice(11,19)+' UTC / '+when(t);
 const pill=action=>action?'<span class="event '+(action==='BUY'?'pos':'neg')+'">'+ico(action==='BUY'?'up':'down')+(action==='BUY'?'Buy':'Sell')+' BTC</span>':'';
 let data=null, tip=-1, days=90, style='candle', events=[], active=[], pending=false, suspend='', clockOffset=0, tickHandle, noteTimer;
 let weight=40;
-try{const v=Number(localStorage.getItem('btc-rotation-tactical-v1'));if(Number.isInteger(v)&&v>=20&&v<=40)weight=v}catch(e){}
+try{const v=Number(localStorage.getItem('p24-bitc-tactical-v1'));if(Number.isInteger(v)&&v>=20&&v<=40)weight=v}catch(e){}
 function flash(text){set('toast',text);$('toast').hidden=false;clearTimeout(noteTimer);noteTimer=setTimeout(()=>$('toast').hidden=true,2500)}
 const most=()=>data.bars[data.bars.length-1];
 const target=x=>x.side===1?'BTC':x.side===-1?'USDT':'Pending';
@@ -491,17 +532,17 @@ function download(){
 }
 function copySummary(){
  checkAge();const x=most(),prev=data.bars[data.bars.length-2],last=events[0];
- const lines=['BTC ROTATION  |  BTC/USDT spot  |  EMA 10 / 20',
-   (suspend?'PAUSED · historical only · '+suspend:snapshot?'OFFLINE SNAPSHOT':'EXCHANGE CHECKED')+' · '+when(data.stamp),
+ const lines=['P24 BITC STRATEGY  |  BTC/USDT spot  |  EMA 10 / 20',
+   (suspend?'PAUSED · historical only · '+suspend:snapshot?'OFFLINE SNAPSHOT':'EXCHANGE CHECKED')+' · '+whenBoth(data.stamp),
    'Source · Binance Spot · '+data.host+' · 1d UTC',
-   'Completed candle · '+x.day+' UTC · Confirmed '+md(x.at)+' 08:00 MYT',
+   'Completed candle · '+x.day+' UTC · Confirmed '+md(x.at)+' 00:00 UTC / 08:00 MYT',
    'Close '+num(x.c)+' USDT · Daily change '+percent((x.c/prev.c-1)*100),
    'EMA10 '+x.fast.toFixed(6)+' · EMA20 '+x.slow.toFixed(6)+' · Spread '+signed(x.spread)+' USDT',
    'Model · '+signalLabel(x)+(suspend?'':' · New crossover '+(x.event||'NONE')),
-   'Last crossover · '+(last?last.event+' BTC · '+md(last.at)+' 08:00 MYT':'None in the past 730 days')];
+   'Last crossover · '+(last?last.event+' BTC · '+md(last.at)+' 00:00 UTC / 08:00 MYT':'None in the past 730 days')];
  if(!suspend&&x.side){
    lines.push('Plan · '+(100-weight)+'% core BTC · '+weight+'% tactical '+target(x),
-   'Next switch requires a close '+triggerText(x)+' · '+md(data.next)+' 08:00 MYT',
+   'Next switch requires a close '+triggerText(x)+' · '+md(data.next)+' 00:00 UTC / 08:00 MYT',
    'Unconfirmed spot at sample · '+num(data.quote)+' USDT');
  }
  lines.push('Read only. Limit orders only. Model signals are not executed orders.');
@@ -524,6 +565,7 @@ function spreadHistory(){
 }
 function render(){
  const have=!!data?.bars?.length, stopped=!!suspend;
+ $('prices').hidden=!have;
  $('board').hidden=!have; $('loading').hidden=have; $('warning').hidden=!stopped;$('copies').disabled=!have;
  $('status').dataset.state=stopped?'paused':snapshot?'offline':'ok';
  if(stopped){
@@ -538,8 +580,14 @@ function render(){
  const x=most(), prev=data.bars[data.bars.length-2], ch=(x.c/prev.c-1)*100;
  if(!stopped)set('stamp',snapshot?'Snapshot · '+when(data.stamp):'Updated '+hms(data.stamp)+' MYT');
  $('closedAt').innerHTML=(stopped?'Last record ':snapshot?'Snapshot close ':'Confirmed ')+'<strong>'+md(x.at)+' · 08:00 MYT</strong>';
- set('closeLabel',(stopped?'Historical close':'Daily close')+'  ·  '+short(x.at-today)+' UTC');
- set('close',num(x.c));set('daily',percent(ch)+' · 1D');$('daily').className='delta '+(ch>0?'pos':ch<0?'neg':'dim');
+ set('closeLabel','Closed candles through '+short(x.at-today)+' UTC');
+ set('close',num(x.c));set('daily',percent(ch));$('daily').className=ch>0?'pos':ch<0?'neg':'dim';
+ const live=!stopped&&!snapshot, change=(data.quote/x.c-1)*100;
+ set('spotLabel',live?'Current BTC price':'BTC spot price');
+ set('spotPrice',live?num(data.quote):'—');$('spotUnit').hidden=!live;
+ set('spotChange',live?percent(change):'');
+ $('spotChange').className=change>0?'pos':change<0?'neg':'dim';
+ set('spotNote',live?'since last close':stopped?'Feed paused':'Offline snapshot');
  set('fast',num(x.fast));set('slow',num(x.slow));$('spread').className=x.relation>0?'pos':x.relation<0?'neg':'dim';
  $('spread').innerHTML=signed(x.spread)+' <small>('+percent(x.spread/x.slow*100)+')</small>';
  log();plan();spreadHistory();const last=events[0];
@@ -712,7 +760,7 @@ function previewWeight(){set('weightVal',$('weight').value+'%');set('coreVal',(1
 $('weight').oninput=previewWeight;
 $('edit').onclick=()=>{$('weight').value=weight;previewWeight();$('allocation').showModal()};
 $('defaults').onclick=()=>{$('weight').value=40;previewWeight()};
-$('apply').onclick=()=>{weight=+$('weight').value;try{localStorage.setItem('btc-rotation-tactical-v1',String(weight))}catch(e){}plan();$('allocation').close();flash('Allocation plan updated')};
+$('apply').onclick=()=>{weight=+$('weight').value;try{localStorage.setItem('p24-bitc-tactical-v1',String(weight))}catch(e){}plan();$('allocation').close();flash('Allocation plan updated')};
 $('filter').onchange=showHistory;$('download').onclick=download;
 $('viewAll').onclick=()=>{showHistory();$('history').showModal();$('history').querySelector('.clip').scrollTop=0};
 $('guideBtn').onclick=()=>$('guide').showModal();
@@ -722,7 +770,7 @@ document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{
 }));
 $('copies').onclick=copy;$('refresh').onclick=refresh;
 if(snapshot){
- data=snapshot;$('refresh').hidden=true;document.title='Snapshot · BTC Rotation';render();
+ data=snapshot;$('refresh').hidden=true;document.title='Snapshot · P24 BITC Strategy';render();
 }else{
  refresh();setInterval(()=>{checkAge();countdown()},1000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkAge();refresh()}});
@@ -775,13 +823,22 @@ class Handler(BaseHTTPRequestHandler):
             return
 
 
+class LocalHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def serve(port, launch):
     try:
-        s = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        s = LocalHTTPServer(("127.0.0.1", port), Handler)
     except OSError:
         if port != 8791:
             raise
-        s = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        s = LocalHTTPServer(("127.0.0.1", 0), Handler)
     with s:
         port = s.server_address[1]
         s.allowed = {"127.0.0.1:" + str(port), "localhost:" + str(port)}
@@ -819,7 +876,7 @@ def main():
         if a.check or a.snapshot:
             data, _ = live()
             bar = data["bars"][-1]
-            print("Checked", myt(data["stamp"]), data["host"], "closed candles", data["used"])
+            print("Checked", utc(data["stamp"]), "/", myt(data["stamp"]), data["host"], "closed candles", data["used"])
             print("Last UTC day:", bar["day"], "close", bar["c"], "EMA 10", round(bar["fast"], 4),
                   "EMA 20", round(bar["slow"], 4), "new event", bar["event"] or "none")
             if a.snapshot:
@@ -966,6 +1023,13 @@ def self_test():
             self.assertIn("const snapshot=null", render())
             self.assertNotIn("const snapshot=null", render(self.result()))
             self.assertNotIn("/api/v3/order", PAGE)
+
+        def test_exclusive_bind_rejects_duplicate_port(self):
+            self.assertIs(LocalHTTPServer.allow_reuse_address, False)
+            with LocalHTTPServer(("127.0.0.1", 0), Handler) as first:
+                bound_port = first.server_address[1]
+                with self.assertRaises(OSError):
+                    LocalHTTPServer(("127.0.0.1", bound_port), Handler)
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Checks)
     return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
